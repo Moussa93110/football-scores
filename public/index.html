@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Football Scores</title>
+  <style>
+    :root { color-scheme: light dark; --accent: #16a34a; --muted: #6b7280; --card: rgba(127,127,127,.08); }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; line-height: 1.4; }
+    header { padding: 1.25rem 1rem; border-bottom: 3px solid var(--accent); }
+    header h1 { margin: 0; font-size: 1.5rem; }
+    main { max-width: 760px; margin: 0 auto; padding: 1rem; }
+    .controls { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-bottom: 1rem; }
+    button, input { font: inherit; padding: .45rem .8rem; border-radius: .4rem; border: 1px solid rgba(127,127,127,.4); background: transparent; color: inherit; }
+    button { cursor: pointer; }
+    button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+    .status { color: var(--muted); margin: .5rem 0 1rem; }
+    .league { margin: 1.25rem 0 .4rem; font-size: .95rem; color: var(--muted); display: flex; align-items: center; gap: .4rem; }
+    .league img { width: 18px; height: 18px; object-fit: contain; }
+    .match { display: grid; grid-template-columns: 1fr auto 1fr; gap: .75rem; align-items: center; padding: .6rem .8rem; background: var(--card); border-radius: .5rem; margin-bottom: .35rem; }
+    .team { display: flex; align-items: center; gap: .4rem; }
+    .team.away { justify-content: flex-end; text-align: right; }
+    .team img { width: 22px; height: 22px; object-fit: contain; }
+    .score { text-align: center; font-weight: 700; min-width: 4.5rem; }
+    .score small { display: block; font-weight: 400; font-size: .75rem; color: var(--muted); }
+    .live small { color: #dc2626; font-weight: 600; }
+    .demo { background: #fef3c7; color: #92400e; border: 1px solid #f59e0b; border-radius: .5rem; padding: .6rem .8rem; margin-bottom: 1rem; }
+  </style>
+</head>
+<body>
+  <header><h1>⚽ Football Scores</h1></header>
+  <main>
+    <div class="controls">
+      <button id="btn-live" type="button">En direct</button>
+      <button id="btn-date" type="button" class="active">Par date</button>
+      <input id="date" type="date" aria-label="Date des matchs" />
+    </div>
+    <div id="demo" class="demo" hidden></div>
+    <p id="status" class="status">Chargement…</p>
+    <div id="results"></div>
+  </main>
+
+  <script>
+    const LIVE = ["1H", "HT", "2H", "ET", "BT", "P", "LIVE", "INT"];
+    const $ = (id) => document.getElementById(id);
+    const dateInput = $("date");
+    dateInput.value = new Date().toLocaleDateString("en-CA");
+    let mode = "date";
+
+    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+    async function load() {
+      $("btn-live").classList.toggle("active", mode === "live");
+      $("btn-date").classList.toggle("active", mode === "date");
+      $("status").textContent = "Chargement…";
+      $("results").innerHTML = "";
+
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const qs = mode === "live"
+        ? new URLSearchParams({ live: "all", timezone: tz })
+        : new URLSearchParams({ date: dateInput.value, timezone: tz });
+
+      try {
+        const res = await fetch("/api/fixtures?" + qs);
+        const data = await res.json();
+        if (!res.ok || data.error) throw new Error(data.error || "Erreur " + res.status);
+        const apiErrors = data.errors && Object.values(data.errors);
+        if (apiErrors && apiErrors.length) throw new Error(apiErrors.join(" "));
+        $("demo").hidden = !data.demo;
+        if (data.demo) $("demo").textContent = "Données de démonstration — " + data.demoReason + " Configurez une clé valide dans API_FOOTBALL_KEY pour afficher les vrais matchs.";
+        render(data.response || []);
+      } catch (err) {
+        $("status").textContent = "Erreur : " + err.message;
+      }
+    }
+
+    function render(fixtures) {
+      if (!fixtures.length) {
+        $("status").textContent = mode === "live" ? "Aucun match en direct." : "Aucun match pour cette date.";
+        return;
+      }
+      $("status").textContent = fixtures.length + " match(s)";
+      const groups = new Map();
+      for (const f of fixtures) {
+        const key = f.league.id;
+        if (!groups.has(key)) groups.set(key, { league: f.league, items: [] });
+        groups.get(key).items.push(f);
+      }
+      let html = "";
+      for (const { league, items } of groups.values()) {
+        html += `<h2 class="league">${league.logo ? `<img src="${esc(league.logo)}" alt="" loading="lazy">` : ""}${esc(league.country)} · ${esc(league.name)}</h2>`;
+        for (const f of items) {
+          const st = f.fixture.status.short;
+          const isLive = LIVE.includes(st);
+          const started = f.goals.home !== null;
+          const time = new Date(f.fixture.date).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+          const label = isLive ? (f.fixture.status.elapsed ?? "") + "'" : st === "NS" ? time : esc(st);
+          html += `<div class="match">
+            <div class="team">${f.teams.home.logo ? `<img src="${esc(f.teams.home.logo)}" alt="" loading="lazy">` : ""}${esc(f.teams.home.name)}</div>
+            <div class="score ${isLive ? "live" : ""}">${started ? `${f.goals.home} - ${f.goals.away}` : "–"}<small>${label}</small></div>
+            <div class="team away">${esc(f.teams.away.name)}${f.teams.away.logo ? `<img src="${esc(f.teams.away.logo)}" alt="" loading="lazy">` : ""}</div>
+          </div>`;
+        }
+      }
+      $("results").innerHTML = html;
+    }
+
+    $("btn-live").addEventListener("click", () => { mode = "live"; load(); });
+    $("btn-date").addEventListener("click", () => { mode = "date"; load(); });
+    dateInput.addEventListener("change", () => { mode = "date"; load(); });
+    load();
+  </script>
+</body>
+</html>
